@@ -1,0 +1,101 @@
+pipeline {
+    agent any
+
+    environment {
+
+        // AWS S3
+        AWS_DEFAULT_REGION = 'us-east-1'
+        S3_BUCKET = 'project25-reactjs-artifacts'
+
+        // SonarQube
+        SONAR_PROJECT_KEY = 'reactjs-frontend'
+        SONAR_PROJECT_NAME = 'reactjs-frontend'
+    }
+
+    stages {
+
+        stage('Frontend Build') {
+            steps {
+                sh '''
+                    npm install
+                    npm run build
+                '''
+            }
+        }
+
+        stage('SonarQube Code Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('SonarQube') {
+                        sh """
+                            ${scannerHome}/bin/sonar-scanner \
+                            -Dsonar.projectKey=${SONAR_PROJECT_KEY} \
+                            -Dsonar.projectName=${SONAR_PROJECT_NAME} \
+                            -Dsonar.sources=src \
+                            -Dsonar.sourceEncoding=UTF-8 \
+                            -Dsonar.exclusions=**/node_modules/**,**/dist/**
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('SonarQube Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    script {
+                        def qg = waitForQualityGate(
+                            abortPipeline: true
+                        )
+
+                        echo "Quality Gate: ${qg.status}"
+                    }
+                }
+            }
+        }
+
+        stage('Upload Artifact to S3') {
+            steps {
+                sh '''
+                    aws s3 cp dist/ \
+                    s3://${S3_BUCKET}/reactjs-frontend/${BUILD_NUMBER}/ \
+                    --recursive \
+                    --region ${AWS_DEFAULT_REGION}
+                '''
+            }
+        }
+
+        stage('Archive Artifact') {
+            steps {
+                archiveArtifacts(
+                    artifacts: 'dist/**',
+                    fingerprint: true,
+                    followSymlinks: false,
+                    onlyIfSuccessful: true
+                )
+            }
+        }
+    }
+
+    post {
+
+        success {
+            echo 'Frontend Build, SonarQube Analysis, S3 Upload and Archiving Successful!'
+        }
+
+        failure {
+            echo 'Frontend Pipeline Failed!'
+        }
+
+        aborted {
+            echo 'Frontend Pipeline Aborted!'
+        }
+
+        always {
+            cleanWs()
+        }
+    }
+}
+```
